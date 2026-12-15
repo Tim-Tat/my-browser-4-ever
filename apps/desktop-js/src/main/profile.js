@@ -148,6 +148,27 @@ class Profile {
     this.save();
   }
 
+  // ----- Übernahme aus einem anderen Browser -----
+
+  // Fügt Lesezeichen und Archiv-Einträge mit festen IDs hinzu. Vorhandene IDs bleiben, wie sie sind.
+  importEntries({ bookmarks = [], archive = [] } = {}) {
+    const add = (list, entries, key) => {
+      const ids = new Set(list.map((e) => e.id));
+      let added = 0;
+      for (const entry of entries) {
+        if (ids.has(entry.id)) continue;
+        ids.add(entry.id);
+        list.push(entry);
+        added += 1;
+      }
+      list.sort((a, b) => b[key] - a[key]);
+      return added;
+    };
+    const result = { bookmarks: add(this.bookmarks, bookmarks, 'addedAt'), archive: add(this.archive, archive, 'archivedAt') };
+    if (result.bookmarks || result.archive) this.save();
+    return result;
+  }
+
   // ----- Übernahme vom Sync -----
 
   upsertSynced(collection, data) {

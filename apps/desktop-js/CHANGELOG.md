@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Aus Arc übernehmen: Spaces mit Farben, angeheftete Tabs, Favoriten als Lesezeichen und auf Wunsch offene Tabs und Archiv, mit Vorschau. Liest Arcs Daten auf diesem Gerät, ohne Arc zu verändern. Befund: [docs/arc-analyse.md](../../docs/arc-analyse.md)
+
 ## 0.0.2
 Erste vollständige lokale Version für Windows.
 

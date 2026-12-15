@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "firebaseSyncState": { "syncHealthStatus": { "off": {} } },
+  "sidebar": {
+    "containers": [
+      { "global": {} },
+      {
+        "spaces": [
+          "space-default",
+          {
+            "id": "space-default",
+            "profile": { "default": true },
+            "containerIDs": ["pinned", "pin-default", "unpinned", "open-default"],
+            "newContainerIDs": [{ "unpinned": {} }, "open-default", { "pinned": {} }, "pin-default"],
+            "customInfo": {
+              "iconType": { "icon": "star" },
+              "windowTheme": {
+                "primaryColorPalette": {
+                  "midTone": { "red": 0, "green": 0.659, "blue": 0.635, "alpha": 1, "colorSpace": "extendedSRGB" }
+                }
+              }
+            }
+          },
+          "space-work",
+          {
+            "id": "space-work",
+            "title": "Arbeit",
+            "profile": { "custom": { "_0": { "machineID": "m", "directoryBasename": "Profile 2" } } },
+            "containerIDs": ["pinned", "pin-work", "unpinned", "open-work"],
+            "customInfo": {
+              "iconType": { "emoji": 128188, "emoji_v2": "💼" },
+              "windowTheme": {
+                "background": { "single": { "_0": { "style": { "color": { "_0": { "blendedSingleColor": { "_0": {
+                  "color": { "red": 1.2, "green": -0.1, "blue": 0.5, "alpha": 1, "colorSpace": "extendedSRGB" }
+                } } } } } } } }
+              }
+            }
+          }
+        ],
+        "topAppsContainerIDs": [{ "default": {} }, "top-default"],
+        "items": [
+          "pin-default", { "id": "pin-default", "parentID": null, "childrenIds": ["t-docs", "f-uni", "live", "split", "t-ext"], "title": null, "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "space-default" } } } } },
+          "t-docs", { "id": "t-docs", "parentID": "pin-default", "childrenIds": [], "title": "Meine Doku", "createdAt": 819000000.5, "data": { "tab": { "savedURL": "https://docs.example.ch/", "savedTitle": "Docs – Example", "timeLastActiveAt": 819000100 } } },
+          "f-uni", { "id": "f-uni", "parentID": "pin-default", "childrenIds": ["t-mail", "f-sub"], "title": "Uni", "data": { "list": {} } },
+          "t-mail", { "id": "t-mail", "parentID": "f-uni", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://mail.example.ch/inbox", "savedTitle": "Posteingang" } } },
+          "f-sub", { "id": "f-sub", "parentID": "f-uni", "childrenIds": ["t-deep"], "title": "Unterordner", "data": { "list": {} } },
+          "t-deep", { "id": "t-deep", "parentID": "f-sub", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://deep.example.ch/", "savedTitle": "Tief\nverschachtelt" } } },
+          "live", { "id": "live", "parentID": "pin-default", "childrenIds": ["t-live"], "title": "PRs", "data": { "list": { "automaticLiveFolderData": { "dataSource": { "github": {} } } } } },
+          "t-live", { "id": "t-live", "parentID": "live", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://github.com/x/y/pull/1", "savedTitle": "PR" } } },
+          "split", { "id": "split", "parentID": "pin-default", "childrenIds": ["t-left", "t-right"], "title": null, "data": { "splitView": { "layoutOrientation": "horizontal" } } },
+          "t-left", { "id": "t-left", "parentID": "split", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://left.example.ch/", "savedTitle": "Links" } } },
+          "t-right", { "id": "t-right", "parentID": "split", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "http://right.example.ch/", "savedTitle": "" } } },
+          "t-ext", { "id": "t-ext", "parentID": "pin-default", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "chrome-extension://abc/popup.html", "savedTitle": "Erweiterung" } } },
+          "open-default", { "id": "open-default", "parentID": null, "childrenIds": ["t-news", "t-js"], "title": null, "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "space-default" } } } } },
+          "t-news", { "id": "t-news", "parentID": "open-default", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://news.example.ch/", "savedTitle": "News" } } },
+          "t-js", { "id": "t-js", "parentID": "open-default", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "javascript:alert(1)", "savedTitle": "Böse" } } },
+          "pin-work", { "id": "pin-work", "parentID": null, "childrenIds": ["t-crm"], "title": null, "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "space-work" } } } } },
+          "t-crm", { "id": "t-crm", "parentID": "pin-work", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://crm.example.ch/", "savedTitle": "CRM" } } },
+          "open-work", { "id": "open-work", "parentID": null, "childrenIds": [], "title": null, "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "space-work" } } } } },
+          "top-default", { "id": "top-default", "parentID": null, "childrenIds": ["fav-cal", "fav-docs"], "title": null, "data": { "itemContainer": { "containerType": { "topApps": { "_0": { "default": true } } } } } },
+          "fav-cal", { "id": "fav-cal", "parentID": "top-default", "childrenIds": [], "title": null, "createdAt": 800000000, "data": { "tab": { "savedURL": "https://calendar.example.ch/", "savedTitle": "Kalender" } } },
+          "fav-docs", { "id": "fav-docs", "parentID": "top-default", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://docs.example.ch/", "savedTitle": "Docs" } } }
+        ]
+      },
+      { "littleBrowser": { "_0": "little-1" } },
+      {
+        "spaces": ["little-space", { "id": "little-space", "profile": { "default": true }, "containerIDs": ["unpinned", "little-open"], "customInfo": {} }],
+        "topAppsContainerIDs": [],
+        "items": [
+          "little-open", { "id": "little-open", "parentID": null, "childrenIds": ["t-little"], "title": null, "data": { "itemContainer": { "containerType": { "spaceItems": { "_0": "little-space" } } } } },
+          "t-little", { "id": "t-little", "parentID": "little-open", "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://little.example.ch/", "savedTitle": "Little" } } }
+        ]
+      }
+    ]
+  }
+}
