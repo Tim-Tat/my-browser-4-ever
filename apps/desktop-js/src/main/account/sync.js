@@ -29,6 +29,8 @@ function guardLocal(local, isCurrent) {
   return {
     collect: (...args) => { check(); return local.collect(...args); },
     apply: (...args) => { check(); return local.apply(...args); },
+    // Für die SyncEngine selbst: Zwischen zwei Upload-Stapeln läuft weder collect() noch apply().
+    ensureCurrent: check,
   };
 }
 
@@ -122,6 +124,10 @@ class SyncEngine {
 
     const rejected = new Set();
     for (let i = 0; i < outgoing.length; i += BATCH) {
+      // Jeder Stapel wartet auf den Server. Ist der Lauf inzwischen ungültig (Notfallaktion), geht kein
+      // weiterer hinaus. Ein schon angenommener Stapel bleibt in state.map vermerkt, damit ein späterer
+      // Lauf ihn wie alles andere löschen kann.
+      this.local.ensureCurrent?.();
       const batch = outgoing.slice(i, i + BATCH);
       const res = await this.api.push(batch.map((o) => o.record));
       for (const r of res.rejected || []) rejected.add(`${r.collection}/${r.id}`);

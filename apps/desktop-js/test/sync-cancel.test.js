@@ -79,3 +79,34 @@ test('Ohne Notfallaktion verhält sich der abgesicherte Zugriff wie der direkte'
   await new SyncEngine({ api, dek, local: sw.guard(real), state }).sync({ bookmarks: true });
   assert.deepStrictEqual(pushed.map((r) => `${r.collection}/${r.id}`), ['bookmarks/b1']);
 });
+
+const manyEntries = (n) => Array.from({ length: n }, (_, i) => ({ id: `h${i}`, data: { url: `https://h${i}.example` } }));
+
+test('Notfallaktion während eines Uploads: kein weiterer Stapel, der angenommene bleibt vermerkt', async () => {
+  const dek = k.newDek();
+  const sw = panicSwitch();
+  const sent = [];
+  const api = {
+    push: async (batch) => { sent.push(batch.length); sw.panic(); return { rejected: [] }; }, // Notfall, während die Antwort aussteht
+    pull: async () => ({ records: [], more: false }),
+  };
+  const real = { collect: () => ({ history: manyEntries(201) }), apply: () => {} };
+  const state = { cursor: 5, map: {}, replay: [], pending: [] };
+
+  await assert.rejects(new SyncEngine({ api, dek, local: sw.guard(real), state }).sync({ history: true }), { code: 'sync_cancelled' });
+  assert.deepStrictEqual(sent, [200], 'nur der Stapel, der schon unterwegs war');
+  // Der Server hat ihn angenommen. Vermerkt kann ein späterer Lauf ihn wie alles andere löschen.
+  assert.strictEqual(Object.keys(state.map).length, 200);
+});
+
+test('Ohne Notfallaktion gehen alle Stapel hinaus', async () => {
+  const dek = k.newDek();
+  const sw = panicSwitch();
+  const sent = [];
+  const api = { push: async (batch) => { sent.push(batch.length); return { rejected: [] }; }, pull: async () => ({ records: [], more: false }) };
+  const real = { collect: () => ({ history: manyEntries(401) }), apply: () => {} };
+  const state = { cursor: 5, map: {}, replay: [], pending: [] };
+
+  await new SyncEngine({ api, dek, local: sw.guard(real), state }).sync({ history: true });
+  assert.deepStrictEqual(sent, [200, 200, 1]);
+});
