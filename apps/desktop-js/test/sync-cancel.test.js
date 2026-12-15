@@ -99,6 +99,44 @@ test('Notfallaktion während eines Uploads: kein weiterer Stapel, der angenommen
   assert.strictEqual(Object.keys(state.map).length, 200);
 });
 
+test('Verschachtelte Hüllen (Konto und Notfallaktion): die innere Bedingung gilt auch zwischen Stapeln', async () => {
+  const dek = k.newDek();
+  const sw = panicSwitch();
+  const sent = [];
+  const api = {
+    push: async (batch) => { sent.push(batch.length); sw.panic(); return { rejected: [] }; },
+    pull: async () => ({ records: [], more: false }),
+  };
+  const real = { collect: () => ({ history: manyEntries(201) }), apply: () => {} };
+  const state = { cursor: 5, map: {}, replay: [], pending: [] };
+  // Wie AccountManager.sync(): die von main.js abgesicherte Quelle noch einmal gegen Kontowechsel abgesichert.
+  const local = guardLocal(sw.guard(real), () => true, 'Konto gewechselt');
+
+  await assert.rejects(new SyncEngine({ api, dek, local, state }).sync({ history: true }), { code: 'sync_cancelled' });
+  assert.deepStrictEqual(sent, [200]);
+});
+
+test('Abbruch zwischen zwei Pull-Seiten: keine weitere Seite wird angefragt', async () => {
+  const dek = k.newDek();
+  let current = true;
+  const cursors = [];
+  const api = {
+    push: async () => ({ rejected: [] }),
+    pull: async (cursor) => {
+      cursors.push(cursor);
+      current = false; // abgemeldet, während die erste Seite unterwegs ist
+      return { records: [{ seq: cursor + 1, collection: 'history', id: 'x', deleted: true, updatedAt: 1 }], more: cursors.length === 1 };
+    },
+  };
+  const real = { collect: () => ({ history: [] }), apply: () => {} };
+  const state = { cursor: 0, map: {}, replay: [], pending: [] };
+  // Der Datensatz gehört zu einer ausgeschalteten Kategorie: apply() läuft nicht, nur die Seitenprüfung greift.
+  const local = guardLocal(real, () => current, 'abgemeldet');
+
+  await assert.rejects(new SyncEngine({ api, dek, local, state }).sync({ bookmarks: true }), { code: 'sync_cancelled' });
+  assert.deepStrictEqual(cursors, [0]);
+});
+
 test('Ohne Notfallaktion gehen alle Stapel hinaus', async () => {
   const dek = k.newDek();
   const sw = panicSwitch();
