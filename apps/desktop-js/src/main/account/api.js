@@ -21,16 +21,20 @@ function normalizeServerUrl(input) {
 }
 
 class Api {
-  constructor(baseUrl, token = null, { timeoutMs = 15000 } = {}) {
+  constructor(baseUrl, token = null, { timeoutMs = 15000, downloadTimeoutMs = 120000 } = {}) {
     this.base = normalizeServerUrl(baseUrl);
     this.token = token;
     this.timeoutMs = timeoutMs;
+    this.downloadTimeoutMs = downloadTimeoutMs; // Export-Download: kann groß sein
   }
 
-  async request(method, path, body) {
+  async request(method, path, body, { timeoutMs = this.timeoutMs } = {}) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
+    let text;
+    // Das Zeitlimit gilt bis die Antwort ganz gelesen ist. Hängt der Server nach den Kopfzeilen,
+    // bliebe die Anfrage sonst offen und blockierte Sync und die Abmeldung der Notfallaktion.
     try {
       res = await fetch(this.base + path, {
         method,
@@ -38,12 +42,12 @@ class Api {
         headers: { 'Content-Type': 'application/json', ...(this.token ? { Authorization: `Bearer ${this.token}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+      text = await res.text();
     } catch (err) {
       throw new ApiError(0, err.name === 'AbortError' ? 'timeout' : 'network');
     } finally {
       clearTimeout(timer);
     }
-    const text = await res.text();
     let json = {};
     try { json = text ? JSON.parse(text) : {}; } catch { /* keine JSON-Antwort */ }
     if (!res.ok) throw new ApiError(res.status, json.error || 'http_error', json);
@@ -71,7 +75,7 @@ class Api {
   recoverFinish(body) { return this.request('POST', '/v1/recover/finish', body); }
   exportRequest(authKey) { return this.request('POST', '/v1/export', { authKey }); }
   exportStatus(id) { return this.request('GET', `/v1/export/${id}`); }
-  exportDownload(id) { return this.request('GET', `/v1/export/${id}/download`); }
+  exportDownload(id) { return this.request('GET', `/v1/export/${id}/download`, undefined, { timeoutMs: this.downloadTimeoutMs }); }
   deleteAccount(authKey) { return this.request('DELETE', '/v1/account', { authKey }); }
   emergencyDelete() { return this.request('DELETE', '/v1/account/emergency'); }
 }

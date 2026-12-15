@@ -45,6 +45,7 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   let level = 'standard';
   let panelOpen = false;
   let closing = false;
+  let ending = null; // laufendes endSession()
   let nextTab = 1;
   const tabs = new Map(); // id -> { view, url, title }
   let activeId = null;
@@ -179,6 +180,7 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   // ---------- Fenster ----------
 
   async function open() {
+    if (ending) await ending.catch(() => {}); // erst fertig aufräumen, sonst träfe das Aufräumen die neue Sitzung
     if (win) { win.focus(); return; }
     const cfg = readConfig();
     if (!cfg.acknowledged) {
@@ -229,9 +231,15 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   }
 
   // Beendet die Sitzung: Fenster zu, Tor aus, Sitzungsdaten verwerfen, Container sperren, Schlüssel verwerfen.
-  async function endSession() {
-    if (closing) return;
+  // Ein open() währenddessen wartet auf `ending`; das Aufräumen betrifft nur die Sitzung, die hier endet.
+  function endSession() {
+    if (closing) return ending || Promise.resolve();
     closing = true;
+    ending = teardown().finally(() => { ending = null; });
+    return ending;
+  }
+
+  async function teardown() {
     tor.off('status', onTorStatus);
     container.lock();
     for (const tab of tabs.values()) { try { tab.view.webContents.close(); } catch { /* schon zu */ } }
@@ -239,12 +247,16 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
     activeId = null;
     const w = win;
     win = null;
+    const endingSes = ses;
+    ses = null;
     if (w && !w.isDestroyed()) w.destroy();
-    await tor.stop();
-    if (ses) {
-      await ses.clearStorageData().catch(() => {});
-      await ses.clearCache().catch(() => {});
-      ses = null;
+    try {
+      await tor.stop();
+    } finally {
+      if (endingSes) { // auch wenn Tor sich nicht sauber beenden lässt
+        await endingSes.clearStorageData().catch(() => {});
+        await endingSes.clearCache().catch(() => {});
+      }
     }
   }
 

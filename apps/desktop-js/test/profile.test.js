@@ -86,3 +86,31 @@ test('Zurücksetzen leert alles', () => {
   p.reset();
   assert.strictEqual(p.history.length + p.bookmarks.length + p.archive.length, 0);
 });
+
+test('Laden des Profils speichert keinen Stand ohne Lesezeichen, Verlauf und Archiv', async () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { Store } = require('../src/main/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aven-profile-'));
+  try {
+    const saved = {
+      settings: { historyEnabled: true },
+      bookmarks: [{ id: 'b1', url: 'https://b.example', title: 'B', addedAt: 1 }],
+      history: [{ id: 'h1', url: 'https://h.example', title: 'H', visitedAt: 2 }],
+      archive: [{ id: 'a1', url: 'https://a.example', title: 'A', archivedAt: 3 }],
+    };
+    fs.writeFileSync(path.join(dir, 'profile.json'), JSON.stringify(saved));
+    const store = new Store(dir, 'profile.json');
+    new Profile(store);
+    // Der Store schreibt verzögert (400 ms). Danach muss die Datei noch alles enthalten.
+    await new Promise((r) => setTimeout(r, 500));
+    store.flush();
+    const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'profile.json'), 'utf8'));
+    assert.deepStrictEqual(onDisk.bookmarks, saved.bookmarks);
+    assert.deepStrictEqual(onDisk.history, saved.history);
+    assert.deepStrictEqual(onDisk.archive, saved.archive);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

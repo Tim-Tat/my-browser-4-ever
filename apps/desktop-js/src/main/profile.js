@@ -25,12 +25,14 @@ class Profile {
   constructor(store) {
     this.store = store;
     const saved = store.load() || {};
-    this.settings = defaultSettings();
-    this.updateSettings(saved.settings || {});
-    this.settings.permissions = sanitizePermissions(saved.settings?.permissions);
     this.bookmarks = Array.isArray(saved.bookmarks) ? saved.bookmarks : [];
     this.history = Array.isArray(saved.history) ? saved.history : [];
     this.archive = Array.isArray(saved.archive) ? saved.archive : [];
+    this.settings = defaultSettings();
+    // Beim Laden nur übernehmen, nicht speichern: Ein Speichern hier hielte einen halb geladenen
+    // Stand fest, und ein Absturz vor dem nächsten Speichern verlöre die gespeicherten Einträge.
+    this.applySettings(saved.settings || {});
+    this.settings.permissions = sanitizePermissions(saved.settings?.permissions);
   }
 
   data() {
@@ -46,8 +48,13 @@ class Profile {
     this.store.flush();
   }
 
-  // Übernimmt nur bekannte, gültige Werte.
+  // Übernimmt nur bekannte, gültige Werte und speichert.
   updateSettings(patch) {
+    this.applySettings(patch);
+    this.save();
+  }
+
+  applySettings(patch) {
     const s = this.settings;
     if (ARCHIVE_HOURS.includes(patch.archiveAfterHours)) s.archiveAfterHours = patch.archiveAfterHours;
     if (typeof patch.historyEnabled === 'boolean') s.historyEnabled = patch.historyEnabled;
@@ -61,7 +68,6 @@ class Profile {
         if (typeof p.actions?.[key] === 'boolean') s.panic.actions[key] = p.actions[key];
       }
     }
-    this.save();
   }
 
   // ----- Verlauf -----

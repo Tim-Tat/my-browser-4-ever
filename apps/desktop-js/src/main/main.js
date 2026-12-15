@@ -340,9 +340,14 @@ function switchSpace(id) {
 
 function deleteSpace(id) {
   if (state.spaces.length < 2) return;
+  // Erst in einen bleibenden Space wechseln: Sonst legt removeTab() für den aktiven Tab einen Ersatz
+  // in dem Space an, der gleich gelöscht wird, und dieser Tab hinge danach ohne Space im Zustand.
+  if (state.activeSpaceId === id || tabById(state.activeTabId)?.spaceId === id) {
+    switchSpace(state.spaces.find((s) => s.id !== id).id);
+  }
   state.tabs.filter((t) => t.spaceId === id).forEach((t) => removeTab(t.id));
   state.spaces = state.spaces.filter((s) => s.id !== id);
-  if (state.activeSpaceId === id || !spaceById(state.activeSpaceId)) switchSpace(state.spaces[0].id);
+  if (!spaceById(state.activeSpaceId)) switchSpace(state.spaces[0].id);
   else broadcast();
 }
 
