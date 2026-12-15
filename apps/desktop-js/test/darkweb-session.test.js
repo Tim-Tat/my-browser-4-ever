@@ -85,3 +85,87 @@ test('Beenden ohne Neuöffnen: Sitzung geleert und verworfen', async () => {
     cleanup();
   }
 });
+
+// Wie setup(), aber mit einem Tor-Programm auf der Platte und einem Tor, das Starts und Stopps zählt.
+function setupWithTor() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aven-darkweb-'));
+  const binary = path.join(dir, 'tor.exe');
+  fs.writeFileSync(binary, 'kein echtes Tor');
+  const configFile = path.join(dir, 'aven-darkweb-config.json');
+  fs.writeFileSync(configFile, JSON.stringify({ acknowledged: true, torPath: binary }));
+  const calls = { start: 0, stop: 0 };
+  const tor = {
+    on() {}, off() {},
+    status: () => ({ state: 'stopped' }),
+    start: async () => { calls.start += 1; },
+    stop: async () => { calls.stop += 1; },
+  };
+  const windows = [];
+  class RecordedWindow extends FakeWindow {
+    constructor(...args) { super(...args); windows.push(this); }
+  }
+  const dw = createDarkweb({
+    BrowserWindow: RecordedWindow, WebContentsView: class {},
+    session: { fromPartition: (name) => fakeSession(name) },
+    ipcMain: { handle() {} }, dialog: {}, userDataDir: dir, uiDir: dir, tor,
+  });
+  const config = () => JSON.parse(fs.readFileSync(configFile, 'utf8'));
+  return { dw, calls, windows, config, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('Fenster zu, während das Tor-Programm noch gehasht wird: Tor startet danach nicht', async () => {
+  const { dw, calls, config, cleanup } = setupWithTor();
+  try {
+    await dw.open();
+    const connecting = dw.actions.connect(); // hasht das Programm
+    await dw.endSession(); // Fenster zu oder Notfallaktion, bevor der Hash fertig ist
+
+    assert.deepStrictEqual(await connecting, { __error: 'session_ended' });
+    assert.strictEqual(calls.start, 0, 'kein Tor ohne Fenster');
+    assert.strictEqual(config().torSha256, undefined, 'auch die Konfiguration bleibt unberührt');
+  } finally {
+    cleanup();
+  }
+});
+
+test('Ohne Beenden startet Tor nach dem Hash wie bisher', async () => {
+  const { dw, calls, config, cleanup } = setupWithTor();
+  try {
+    await dw.open();
+    assert.deepStrictEqual(await dw.actions.connect(), { ok: true });
+    assert.strictEqual(calls.start, 1);
+    assert.match(config().torSha256, /^[0-9a-f]{64}$/, 'beim ersten Mal wird das Programm gemerkt');
+  } finally {
+    cleanup();
+  }
+});
+
+test('Neu geöffnet, während die alte Vorbereitung noch hasht: nur die neue Sitzung startet Tor', async () => {
+  const { dw, calls, cleanup } = setupWithTor();
+  try {
+    await dw.open();
+    const alt = dw.actions.connect();
+    await dw.endSession();
+    await dw.open();
+    const neu = dw.actions.connect();
+
+    assert.deepStrictEqual(await alt, { __error: 'session_ended' });
+    assert.deepStrictEqual(await neu, { ok: true });
+    assert.strictEqual(calls.start, 1);
+  } finally {
+    cleanup();
+  }
+});
+
+test('Nach dem Beenden nimmt endSession() wieder Aufträge an: eine spätere Notfallaktion stoppt Tor', async () => {
+  const { dw, calls, cleanup } = setupWithTor();
+  try {
+    await dw.open();
+    await dw.endSession();
+    assert.strictEqual(calls.stop, 1);
+    await dw.endSession(); // z. B. die Notfallaktion, nachdem das Fenster schon zu ist
+    assert.strictEqual(calls.stop, 2, 'Tor wird erneut gestoppt, statt dass der Auftrag still verfällt');
+  } finally {
+    cleanup();
+  }
+});
