@@ -185,3 +185,102 @@ test('Ein verspätetes „closed“ des alten Fensters beendet die neu geöffnet
     cleanup();
   }
 });
+
+// Wie setup(), aber open() lässt sich an einem seiner awaits anhalten: am Hinweisdialog, an setProxy()
+// oder an closeAllConnections(). Tor merkt sich seine Zuhörer, damit Reste einer Sitzung sichtbar werden.
+function setupInterruptibleOpen({ acknowledged = true } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aven-darkweb-'));
+  fs.writeFileSync(path.join(dir, 'aven-darkweb-config.json'), JSON.stringify({ acknowledged }));
+  const pauses = {};
+  const pauseAt = (step) => {
+    const pause = {};
+    pause.arrived = new Promise((resolve) => { pause.arrive = resolve; });
+    pause.gate = new Promise((resolve) => { pause.release = resolve; });
+    pauses[step] = pause;
+    return pause;
+  };
+  const checkpoint = async (step) => {
+    const pause = pauses[step];
+    if (!pause) return;
+    delete pauses[step];
+    pause.arrive();
+    await pause.gate;
+  };
+  const sessions = [];
+  const listeners = new Set();
+  const tor = {
+    on(_evt, fn) { listeners.add(fn); }, off(_evt, fn) { listeners.delete(fn); },
+    status: () => ({ state: 'stopped' }),
+    stop: async () => {},
+  };
+  const windows = [];
+  class RecordedWindow extends FakeWindow {
+    constructor(...args) { super(...args); windows.push(this); }
+  }
+  const dw = createDarkweb({
+    BrowserWindow: RecordedWindow, WebContentsView: class {},
+    session: {
+      fromPartition: (name) => {
+        const s = fakeSession(name);
+        s.setProxy = () => checkpoint('setProxy');
+        s.closeAllConnections = () => checkpoint('closeAllConnections');
+        sessions.push(s);
+        return s;
+      },
+    },
+    ipcMain: { handle() {} },
+    dialog: { showMessageBox: async () => { await checkpoint('dialog'); return { response: 0, checkboxChecked: false }; } },
+    userDataDir: dir, uiDir: dir, tor,
+  });
+  return { dw, sessions, windows, listeners, pauseAt, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+const outcome = (p) => p.then(() => 'ok', (err) => `fehler:${err.message}`);
+
+for (const step of ['setProxy', 'closeAllConnections']) {
+  test(`Notfallaktion, während open() auf ${step}() wartet: kein Fenster, keine Reste, danach geht es normal weiter`, async () => {
+    const { dw, sessions, windows, listeners, pauseAt, cleanup } = setupInterruptibleOpen();
+    try {
+      const pause = pauseAt(step);
+      const opening = outcome(dw.open());
+      await pause.arrived;
+      const ending = dw.endSession(); // Notfallaktion, während open() den Proxy der neuen Sitzung setzt
+      pause.release();
+
+      assert.strictEqual(await opening, 'ok', 'open() bricht ohne Fehler ab');
+      await ending;
+      assert.strictEqual(windows.length, 0, 'kein Fenster ohne Sitzung');
+      assert.strictEqual(dw.isOpen(), false);
+      assert.strictEqual(dw.getSession(), null);
+      assert.ok(sessions[0].cleared, 'die angefangene Sitzung ist geleert');
+      assert.strictEqual(listeners.size, 0, 'kein Tor-Zuhörer bleibt zurück');
+
+      await dw.open(); // ein späteres Öffnen baut wieder eine vollständige Sitzung
+      assert.strictEqual(dw.isOpen(), true);
+      assert.strictEqual(windows.length, 1);
+      assert.strictEqual(dw.getSession(), sessions[1]);
+      assert.strictEqual(sessions[1].cleared, false);
+      assert.strictEqual(listeners.size, 1);
+    } finally {
+      cleanup();
+    }
+  });
+}
+
+test('Notfallaktion, während der Hinweis vor dem Onion-Modus offen ist: open() legt danach nichts mehr an', async () => {
+  const { dw, sessions, windows, listeners, pauseAt, cleanup } = setupInterruptibleOpen({ acknowledged: false });
+  try {
+    const pause = pauseAt('dialog');
+    const opening = outcome(dw.open());
+    await pause.arrived;
+    await dw.endSession();
+    pause.release(); // Nutzer klickt danach noch „Verstanden, fortfahren“
+
+    assert.strictEqual(await opening, 'ok');
+    assert.strictEqual(sessions.length, 0, 'keine Sitzung angelegt');
+    assert.strictEqual(windows.length, 0, 'kein Fenster');
+    assert.strictEqual(listeners.size, 0, 'kein Tor-Zuhörer');
+  } finally {
+    cleanup();
+  }
+});

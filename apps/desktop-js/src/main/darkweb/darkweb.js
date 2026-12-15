@@ -92,14 +92,15 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   }
 
   async function applyProxy() {
-    if (!ses) return;
+    const target = ses; // endet die Sitzung währenddessen, ist `ses` danach null; fertig wird nur diese
+    if (!target) return;
     const state = tor.status();
-    await ses.setProxy({
+    await target.setProxy({
       mode: 'fixed_servers',
       proxyRules: state.state === 'ready' && state.port ? `socks5://127.0.0.1:${state.port}` : BLACKHOLE,
       proxyBypassRules: '<-loopback>',
     });
-    await ses.closeAllConnections();
+    await target.closeAllConnections();
   }
 
   // ---------- Tabs ----------
@@ -187,12 +188,17 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   async function open() {
     if (ending) await ending.catch(() => {}); // erst fertig aufräumen, sonst träfe das Aufräumen die neue Sitzung
     if (win) { win.focus(); return; }
+    // Während jedes await unten kann endSession() laufen (Notfallaktion, Beenden der App). Danach baut
+    // open() nichts mehr auf: Das Fenster hätte keine Sitzung, seine Tabs liefen ohne Tor-Proxy, und der
+    // Tor-Zuhörer bliebe für immer registriert.
+    const gen = generation;
     const cfg = readConfig();
     if (!cfg.acknowledged) {
       const { response, checkboxChecked } = await dialog.showMessageBox({
         type: 'warning', title: 'Darkweb-Modus', message: 'Bitte lies das, bevor du den Darkweb-Modus nutzt', detail: HONEST_NOTICE,
         buttons: ['Verstanden, fortfahren', 'Abbrechen'], defaultId: 1, cancelId: 1, checkboxLabel: 'Diesen Hinweis nicht mehr zeigen',
       });
+      if (gen !== generation) return; // auch keine Spur in der Konfiguration
       if (response !== 0) return;
       if (checkboxChecked) writeConfig({ acknowledged: true });
     }
@@ -208,6 +214,7 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
       send('notice', 'Download blockiert. Geöffnete Dateien laufen außerhalb des geschützten Modus und können deine echte IP-Adresse verraten.');
     });
     await applyProxy();
+    if (gen !== generation) return; // endSession() hat diese Sitzung schon geleert und verworfen
     tor.on('status', onTorStatus);
 
     win = new BrowserWindow({
