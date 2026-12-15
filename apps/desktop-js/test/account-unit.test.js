@@ -58,3 +58,39 @@ test('Wiederherstellung: der Server stellt eine neue Sitzung aus, kein erneuter 
     assert.strictEqual(m.signedIn, true);
   });
 });
+
+test('Sync: eine während des Laufs eingeschaltete Kategorie bleibt zum Nachladen vorgemerkt', async () => {
+  const m = manager();
+  const dek = k.newDek();
+  // Gerät hat schon abgeglichen; Lesezeichen wurden eben eingeschaltet, Verlauf ist aus.
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok', dek: k.b64(dek), cursor: 1, map: {}, replay: ['bookmarks'] });
+  const enc = (collection, id, data) => k.encrypt(dek, Buffer.from(JSON.stringify(data)), `${collection}/${id}`);
+  const records = [
+    { seq: 1, collection: 'bookmarks', id: 'b1', updatedAt: 1000, blob: enc('bookmarks', 'b1', { url: 'https://b.example' }) },
+    { seq: 2, collection: 'history', id: 'h1', updatedAt: 1001, blob: enc('history', 'h1', { url: 'https://h.example' }) },
+  ];
+  let toggled = false;
+  m.api = () => ({
+    push: async () => ({ rejected: [] }),
+    pull: async (cursor) => {
+      // Während der Sync auf den Server wartet, schaltet der Nutzer den Verlauf ein.
+      if (!toggled) { toggled = true; m.setCategories({ history: true }); }
+      return { records: records.filter((r) => r.seq > cursor), more: false };
+    },
+  });
+  const applied = {};
+  const local = {
+    collect: (cols) => Object.fromEntries(cols.map((c) => [c, Object.entries(applied)
+      .filter(([key]) => key.startsWith(`${c}/`)).map(([key, data]) => ({ id: key.slice(c.length + 1), data }))])),
+    apply: (c, id, data) => { applied[`${c}/${id}`] = data; },
+  };
+
+  await m.sync(local);
+  assert.strictEqual(m.data.cursor, 2, 'der gemeinsame Cursor ist über den Verlaufseintrag hinweg');
+  assert.strictEqual(applied['history/h1'], undefined, 'Verlauf war bei Laufbeginn aus');
+  assert.deepStrictEqual(m.data.replay, ['history'], 'Lesezeichen sind nachgeladen, Verlauf bleibt vorgemerkt');
+
+  await m.sync(local);
+  assert.deepStrictEqual(applied['history/h1'], { url: 'https://h.example' }, 'der übersprungene Verlaufseintrag kommt nach');
+  assert.deepStrictEqual(m.data.replay, []);
+});

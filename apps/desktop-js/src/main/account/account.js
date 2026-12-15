@@ -235,7 +235,8 @@ class AccountManager {
   async sync(local) {
     if (!this.signedIn) return null;
     const token = this.data.token; // Wurde währenddessen abgemeldet, wird nichts mehr zurückgeschrieben
-    const state = { cursor: this.data.cursor || 0, map: this.data.map || {}, replay: this.data.replay || [], pending: this.data.pending || [] };
+    const replayBefore = [...(this.data.replay || [])];
+    const state = { cursor: this.data.cursor || 0, map: this.data.map || {}, replay: [...replayBefore], pending: this.data.pending || [] };
     const engine = new SyncEngine({ api: this.api(), dek: k.unb64(this.data.dek), local, state, now: this.now });
     try {
       this.lastSync = await engine.sync(this.data.categories);
@@ -248,7 +249,10 @@ class AccountManager {
       if (this.data.token === token) {
         this.data.cursor = state.cursor;
         this.data.map = state.map;
-        this.data.replay = state.replay;
+        // Nur entfernen, was dieser Lauf nachgeladen hat. Eine währenddessen eingeschaltete
+        // Kategorie (setCategories) bleibt vorgemerkt, sonst fehlen ihr die übersprungenen Einträge.
+        const done = replayBefore.filter((c) => !state.replay.includes(c));
+        this.data.replay = [...new Set([...state.replay, ...(this.data.replay || [])])].filter((c) => !done.includes(c));
         this.data.pending = state.pending;
         this.data.lastSyncAt = this.now();
         this.save();
