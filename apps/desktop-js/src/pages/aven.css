@@ -80,3 +80,8 @@ ul.plain { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size:
 .meter .bar { height: 5px; }
 .meter small { display: block; margin-top: 4px; }
 .item .meta.mono { padding: 2px 6px; margin-top: 2px; }
+
+/* Übernahme aus Arc */
+.list.flush { margin-top: 0; }
+.hint { display: block; color: var(--muted); font-size: 12.5px; }
+.dot { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--muted); vertical-align: 1px; }

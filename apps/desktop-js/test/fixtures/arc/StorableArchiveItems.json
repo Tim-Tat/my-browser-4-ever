@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "items": [
+    "a-old",
+    { "archivedAt": 813834319.5, "reason": "auto", "source": { "space": { "_0": "space-work" } },
+      "sidebarItem": { "id": "a-old", "parentID": null, "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "https://old.example.ch/", "savedTitle": "Alt" } } } },
+    "a-new",
+    { "archivedAt": 819017435.25, "reason": "manual", "source": { "unknown": {} },
+      "sidebarItem": { "id": "a-new", "parentID": null, "childrenIds": [], "title": "Umbenannt", "data": { "tab": { "savedURL": "https://new.example.ch/", "savedTitle": "Neu" } } } },
+    "a-arc",
+    { "archivedAt": 819000000, "reason": "auto", "source": { "space": { "_0": "space-default" } },
+      "sidebarItem": { "id": "a-arc", "parentID": null, "childrenIds": [], "title": null, "data": { "tab": { "savedURL": "arc://settings", "savedTitle": "Einstellungen" } } } }
+  ]
+}

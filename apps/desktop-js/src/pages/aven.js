@@ -165,8 +165,111 @@ async function renderPrivacy() {
     h('h2', {}, 'Meine Daten exportieren'),
     h('p', { class: 'lead' }, 'Der Export entsteht lokal auf diesem Gerät. Es gibt keine künstlichen Grenzen.'),
     h('div', { class: 'actions' }, exportButton('json', 'Alles als JSON'), exportButton('csv', 'Verlauf als CSV'), exportButton('html', 'Lesbarer HTML-Bericht')),
+    h('h2', {}, 'Aus Arc übernehmen'),
+    h('p', { class: 'lead' }, 'Liest Spaces, angeheftete Tabs, Favoriten und auf Wunsch offene Tabs und das Archiv aus Arc auf diesem Gerät. Arc wird dabei nicht verändert.'),
+    arcImportSection(),
     h('h2', {}, 'Grenzen'),
     h('p', { class: 'note' }, `Daten liegen im Ordner ${o.dataDir}. Wer dein entsperrtes Windows-Konto nutzt oder Schadsoftware auf dem Gerät hat, kann Daten lesen. Gelöschte Daten können auf SSDs, in Backups oder in der Auslagerungsdatei Spuren hinterlassen.`));
+}
+
+// ---------- Übernahme aus Arc ----------
+
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function arcImportSection() {
+  const box = h('div', {});
+  const err = h('p', { class: 'error' });
+
+  const run = (button, fn) => async () => {
+    button.disabled = true;
+    err.textContent = '';
+    try { await fn(); } catch (e) { err.textContent = e.message; }
+    button.disabled = false;
+  };
+
+  const chooseButton = (label) => {
+    const b = h('button', {}, label);
+    b.addEventListener('click', run(b, async () => {
+      const r = await call('arc:choose');
+      if (!r?.canceled) showPreview(r);
+    }));
+    return b;
+  };
+
+  function showStart() {
+    const search = h('button', { class: 'primary' }, 'Arc-Daten suchen');
+    search.addEventListener('click', run(search, async () => {
+      const r = await call('arc:preview');
+      if (r.found) showPreview(r);
+      else showNotFound();
+    }));
+    box.replaceChildren(h('div', { class: 'actions tight' }, search, chooseButton('Ordner selbst wählen…')), err);
+  }
+
+  function showNotFound() {
+    box.replaceChildren(h('div', { class: 'card' },
+      h('p', {}, 'Arc wurde auf diesem Gerät nicht gefunden. Liegen die Daten woanders, etwa in einer Sicherung, wähle den Ordner mit der Datei StorableSidebar.json.'),
+      h('div', { class: 'actions tight' }, chooseButton('Ordner wählen…'))), err);
+  }
+
+  function showPreview(p) {
+    const check = (checked, label, hint) => {
+      const input = h('input', { type: 'checkbox', checked });
+      return { input, el: h('label', {}, input, h('span', {}, label, hint ? h('small', { class: 'hint' }, hint) : null)) };
+    };
+    const spaces = check(true, `Spaces mit angehefteten Tabs (${plural(p.spaces.length, 'Space', 'Spaces')}, ${plural(p.pinned, 'Tab', 'Tabs')})`,
+      'Tabs aus Ordnern und Split Views stehen einzeln da, weil Aven beides noch nicht kennt.');
+    const open = check(false, `Offene Tabs (${p.open})`, 'Sie wandern wie alle offenen Tabs nach der eingestellten Frist ins Archiv.');
+    const favorites = check(true, `Favoriten als Lesezeichen (${p.favorites})`, 'Arc hält Favoriten pro Profil. In Aven werden sie Lesezeichen.');
+    const archive = check(false, `Archiv (${p.archive})`, 'Von Arc archivierte Tabs mit Zeitpunkt.');
+    const syncOpen = () => { open.input.disabled = !spaces.input.checked; if (!spaces.input.checked) open.input.checked = false; };
+    spaces.input.addEventListener('change', syncOpen);
+
+    // Die CSP der Seite verbietet Inline-Styles; Werte über element.style sind erlaubt.
+    const dot = (color) => {
+      const el = h('span', { class: 'dot' });
+      if (/^#[0-9a-f]{6}$/i.test(color || '')) el.style.background = color;
+      return el;
+    };
+    const spaceRows = p.spaces.map((s) => h('div', { class: 'item' },
+      h('div', { class: 'main' },
+        h('div', { class: 'title' }, dot(s.color), s.name),
+        h('div', { class: 'meta' }, `${s.pinned} angeheftet, ${s.open} offen${s.separateLogin ? ' · in Arc mit eigenen Anmeldungen' : ''}`))));
+
+    const left = [];
+    if (p.stats.liveFolders) left.push(plural(p.stats.liveFolders, 'Live-Ordner', 'Live-Ordner'));
+    if (p.stats.littleArc) left.push(plural(p.stats.littleArc, 'Little-Arc-Fenster', 'Little-Arc-Fenster'));
+    if (p.stats.skippedUrls) left.push(`${plural(p.stats.skippedUrls, 'Seite', 'Seiten')}, die Aven nicht öffnen kann (etwa Arc- oder Erweiterungsseiten)`);
+    const notes = [
+      left.length ? `Nicht übernommen: ${left.join(', ')}.` : null,
+      'Verlauf, Passwörter und Anmeldungen bleiben in Arc.',
+      p.stats.separateLogins ? 'In Arc trennen einzelne Spaces ihre Anmeldungen. In Aven teilen sich vorerst alle Spaces die Anmeldungen.' : null,
+      'Ein zweiter Import übernimmt nur, was noch fehlt.',
+    ].filter(Boolean).join(' ');
+
+    const importButton = h('button', { class: 'primary' }, 'Übernehmen');
+    const result = h('p', {});
+    importButton.addEventListener('click', run(importButton, async () => {
+      const c = await call('arc:import', {
+        spaces: spaces.input.checked, openTabs: open.input.checked, favorites: favorites.input.checked, archive: archive.input.checked,
+      });
+      const parts = [plural(c.spaces, 'Space', 'Spaces'), plural(c.pinned, 'angehefteter Tab', 'angeheftete Tabs'), plural(c.open, 'offener Tab', 'offene Tabs'),
+        plural(c.favorites, 'Lesezeichen', 'Lesezeichen'), plural(c.archive, 'Archiv-Eintrag', 'Archiv-Einträge')];
+      result.textContent = `Übernommen: ${parts.join(', ')}.${c.alreadyPresent ? ` ${c.alreadyPresent} waren schon da.` : ''}`;
+      toast('Aus Arc übernommen');
+    }));
+
+    box.replaceChildren(h('div', { class: 'card' },
+      h('h3', {}, `Gefunden: ${plural(p.spaces.length, 'Space', 'Spaces')}`),
+      h('div', { class: 'list flush' }, spaceRows),
+      h('div', { class: 'checks' }, spaces.el, open.el, favorites.el, archive.el),
+      h('p', { class: 'note' }, notes),
+      h('div', { class: 'actions tight' }, importButton, chooseButton('Anderen Ordner wählen…')),
+      result), err);
+  }
+
+  showStart();
+  return box;
 }
 
 // ---------- Verlauf ----------
@@ -275,6 +378,11 @@ const ERRORS = {
   totp_already_enabled: 'Der zweite Faktor ist schon aktiv. Zum Ändern zuerst abschalten, dann neu einrichten.',
   not_ready: 'Der Export ist noch nicht fertig.',
   sync_cancelled: 'Der Sync wurde wegen der Notfallaktion abgebrochen.',
+  arc_not_found: 'In diesem Ordner liegen keine Arc-Daten (die Datei StorableSidebar.json fehlt).',
+  arc_unreadable: 'Arc speichert gerade. Bitte in ein paar Sekunden erneut versuchen.',
+  arc_too_large: 'Die Arc-Dateien sind ungewöhnlich gross und werden nicht gelesen.',
+  arc_format: 'Das Format der Arc-Daten ist unbekannt. Eine neue Arc-Version hat es vielleicht geändert.',
+  arc_no_preview: 'Bitte zuerst nach den Arc-Daten suchen.',
 };
 
 // Ruft eine Aktion auf und wirft bei einem Fehler eine verständliche Meldung.

@@ -6,6 +6,7 @@ const { Store } = require('./store');
 const { Profile } = require('./profile');
 const { Downloads } = require('./downloads');
 const { buildExport, historyToCsv, toHtmlReport } = require('./exporter');
+const { ArcImportError, findArcDir, hasSidebar, readArcData, parseArc, summarize, planImport } = require('./arc-import');
 const { runPanic, PANIC_NOTE } = require('./panic');
 const { AccountManager } = require('./account/account');
 const { DEFER, guardLocal } = require('./account/sync');
@@ -44,6 +45,7 @@ const closedTabs = [];
 let nextId = 1;
 let broadcastTimer = null;
 let overlayOpen = false; // Intro der Oberfläche verdeckt die Webansichten
+let arcSource = null; // Datenordner von Arc, den die letzte Vorschau gelesen hat
 
 const uid = (prefix) => `${prefix}${Date.now().toString(36)}${(nextId++).toString(36)}`;
 const tabById = (id) => state.tabs.find((t) => t.id === id);
@@ -415,6 +417,48 @@ async function exportData(format) {
   if (canceled || !filePath) return { ok: false, canceled: true };
   fs.writeFileSync(filePath, type.body(), 'utf8');
   return { ok: true, path: filePath };
+}
+
+// ---------- Übernahme aus Arc ----------
+
+// Liest Arcs Daten nur. Die Vorschau zeigt Namen der Spaces und Zahlen, keine Adressen.
+function arcPreview(dir) {
+  const parsed = parseArc(readArcData(dir));
+  arcSource = dir;
+  return { found: true, dir, ...summarize(parsed) };
+}
+
+async function arcChoose() {
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+    title: 'Datenordner von Arc wählen',
+    properties: ['openDirectory'],
+  });
+  if (canceled || !filePaths[0]) return { canceled: true };
+  if (!hasSidebar(filePaths[0])) throw new ArcImportError('arc_not_found');
+  return arcPreview(filePaths[0]);
+}
+
+// Liest die Dateien beim Übernehmen erneut: Arc kann seit der Vorschau weitergeschrieben haben.
+function arcImport(options) {
+  if (!arcSource) throw new ArcImportError('arc_no_preview');
+  const opts = Object.fromEntries(['spaces', 'openTabs', 'favorites', 'archive'].map((k) => [k, options?.[k] === true]));
+  const plan = planImport(parseArc(readArcData(arcSource)), {
+    existing: {
+      spaceIds: state.spaces.map((s) => s.id),
+      tabIds: state.tabs.map((t) => t.id),
+      bookmarkIds: profile.bookmarks.map((b) => b.id),
+      bookmarkUrls: profile.bookmarks.map((b) => b.url),
+      archiveIds: profile.archive.map((a) => a.id),
+    },
+    options: opts,
+    fallbackColors: SPACE_COLORS,
+  });
+  // Tabs laden erst beim Anklicken; hier entsteht keine Webansicht.
+  state.spaces.push(...plan.spaces);
+  state.tabs.push(...plan.tabs);
+  profile.importEntries({ bookmarks: plan.bookmarks, archive: plan.archive });
+  broadcast();
+  return plan.counts;
 }
 
 function overview() {
@@ -805,6 +849,12 @@ const pageActions = {
   'permissions:reset': (origin) => { profile.resetPermissions(origin); return profile.settings.permissions; },
   'sitedata:clear': () => clearSiteData(),
   export: (format) => exportData(format),
+  'arc:preview': () => {
+    const dir = findArcDir();
+    return dir ? arcPreview(dir) : { found: false };
+  },
+  'arc:choose': () => arcChoose(),
+  'arc:import': (options) => arcImport(options),
   ...accountActions,
   ...vaultActions,
 };
