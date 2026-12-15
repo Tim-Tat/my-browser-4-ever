@@ -43,6 +43,90 @@ test('Sync: nach einer Abmeldung während des Laufs wird nichts mehr zurückgesc
   for (const field of ['cursor', 'map', 'replay', 'pending']) assert.strictEqual(m.data[field], undefined, `${field} wurde nicht wieder angelegt`);
 });
 
+// Hält eine Serverantwort zurück, bis der Test sie freigibt.
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test('Sync: eine verspätete 401 von Konto A meldet das inzwischen angemeldete Konto B nicht ab', async () => {
+  const m = manager();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(k.newDek()) });
+  const pull = deferred();
+  m.api = () => ({ push: async () => ({ rejected: [] }), pull: () => pull.promise });
+  const running = m.sync({ collect: () => ({}), apply: () => {} });
+
+  // Während A noch auf den Server wartet: abmelden und mit B anmelden.
+  m.discardLocal();
+  const dekB = k.newDek();
+  m.adopt({ token: 'tok-b', accountId: 'b', mode: 'normal', dek: dekB, kdfSalt: 'salz', email: 'b@example.org', authKey: 'auth-b' });
+  pull.reject(new ApiError(401, 'unauthorized')); // A's Sitzung gilt am Server nicht mehr
+  await running.catch(() => {});
+
+  assert.strictEqual(m.signedIn, true, 'B bleibt angemeldet');
+  assert.strictEqual(m.data.token, 'tok-b');
+  assert.strictEqual(m.data.dek, k.b64(dekB), 'B behält seinen Schlüssel');
+  assert.strictEqual(m.status().lastError, null, 'A\'s Fehler erscheint nicht bei B');
+});
+
+test('Sync: Abmelden beendet einen laufenden Sync, auch wenn die Abmeldung am Server scheitert', async () => {
+  const m = manager();
+  const dek = k.newDek();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(dek) });
+  const rec = { seq: 1, collection: 'bookmarks', id: 'b1', updatedAt: 1000, blob: k.encrypt(dek, Buffer.from(JSON.stringify({ url: 'https://a.example' })), 'bookmarks/b1') };
+  const pull = deferred();
+  let pulls = 0;
+  const pushed = [];
+  m.api = () => ({
+    pull: () => { pulls += 1; return pulls === 1 ? pull.promise : Promise.resolve({ records: [], more: false }); },
+    push: async (batch) => { pushed.push(...batch); return { rejected: [] }; },
+    logout: async () => { throw new ApiError(0, 'offline'); },
+  });
+  const bookmarks = [];
+  const applied = [];
+  const local = {
+    collect: () => ({ bookmarks: bookmarks.map((b) => ({ id: b.id, data: b })) }),
+    apply: (c, id) => { applied.push(`${c}/${id}`); },
+  };
+  const running = m.sync(local); // erster Sync: holt zuerst den Kontostand
+
+  await m.logout(); // der Server ist nicht erreichbar, lokal wird trotzdem abgemeldet
+  bookmarks.push({ id: 'b2', url: 'https://nach-dem-abmelden.example' });
+  pull.resolve({ records: [rec], more: true });
+
+  assert.strictEqual(await running, null, 'der Lauf endet still, ohne Fehler für die nächste Sitzung');
+  assert.deepStrictEqual(applied, [], 'die späte Antwort wird nicht übernommen');
+  assert.deepStrictEqual(pushed, [], 'nichts geht mit der alten Sitzung hinaus');
+  assert.strictEqual(pulls, 1, 'keine weitere Seite angefragt');
+  assert.strictEqual(m.signedIn, false);
+  assert.strictEqual(m.data.lastError ?? null, null);
+});
+
+test('Sync: Abmelden während eines Uploads: kein weiterer Stapel', async () => {
+  const m = manager();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(k.newDek()), cursor: 5 });
+  const sent = [];
+  m.api = () => ({
+    pull: async () => ({ records: [], more: false }),
+    push: async (batch) => { sent.push(batch.length); m.discardLocal(); return { rejected: [] }; }, // Abmeldung, während die Antwort aussteht
+  });
+  const history = Array.from({ length: 201 }, (_, i) => ({ id: `h${i}`, data: { url: `https://h${i}.example` } }));
+  m.data.categories.history = true;
+  assert.strictEqual(await m.sync({ collect: () => ({ history }), apply: () => {} }), null);
+  assert.deepStrictEqual(sent, [200], 'nur der Stapel, der schon unterwegs war');
+});
+
+test('Sync: eine 401 der eigenen Sitzung verwirft die Zugangsdaten weiterhin', async () => {
+  const m = manager();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(k.newDek()) });
+  m.api = () => ({ push: async () => ({ rejected: [] }), pull: async () => { throw new ApiError(401, 'unauthorized'); } });
+  await assert.rejects(m.sync({ collect: () => ({}), apply: () => {} }), { status: 401 });
+  assert.strictEqual(m.signedIn, false);
+  assert.strictEqual(m.data.lastError, 'unauthorized');
+});
+
 test('Wiederherstellung: der Server stellt eine neue Sitzung aus, kein erneuter Login nötig', async () => {
   const m = manager();
   m.data.serverUrl = 'https://sync.example';

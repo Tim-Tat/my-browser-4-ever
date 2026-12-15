@@ -19,18 +19,20 @@ function stableStringify(value) {
 
 const hashOf = (data) => crypto.createHash('sha256').update(stableStringify(data)).digest('hex');
 
-// Bricht einen laufenden Abgleich ab, sobald isCurrent() false liefert (z. B. nach der Notfallaktion).
-// Abbrechen statt leer melden: Ein leeres collect() läse push() als „lokal alles gelöscht“ und lüde
-// Löschmarken hoch; ein zurückgestelltes apply() würde ein späterer Lauf wiederherstellen.
-function guardLocal(local, isCurrent) {
+// Bricht einen laufenden Abgleich ab, sobald isCurrent() false liefert (z. B. nach der Notfallaktion
+// oder nach dem Abmelden). Abbrechen statt leer melden: Ein leeres collect() läse push() als „lokal
+// alles gelöscht“ und lüde Löschmarken hoch; ein zurückgestelltes apply() würde ein späterer Lauf
+// wiederherstellen. Lässt sich verschachteln: Jede Hülle prüft ihre eigene Bedingung und die innere.
+function guardLocal(local, isCurrent, reason = 'Sync wegen der Notfallaktion abgebrochen') {
   const check = () => {
-    if (!isCurrent()) throw Object.assign(new Error('Sync wegen der Notfallaktion abgebrochen'), { code: 'sync_cancelled' });
+    if (!isCurrent()) throw Object.assign(new Error(reason), { code: 'sync_cancelled' });
   };
   return {
     collect: (...args) => { check(); return local.collect(...args); },
     apply: (...args) => { check(); return local.apply(...args); },
-    // Für die SyncEngine selbst: Zwischen zwei Upload-Stapeln läuft weder collect() noch apply().
-    ensureCurrent: check,
+    // Für die SyncEngine selbst: vor jeder Serveranfrage, denn zwischen zwei Upload-Stapeln oder
+    // Pull-Seiten läuft weder collect() noch apply().
+    ensureCurrent: () => { check(); local.ensureCurrent?.(); },
   };
 }
 
@@ -145,6 +147,7 @@ class SyncEngine {
     const replay = from !== null;
     let cursor = replay ? from : this.state.cursor;
     for (;;) {
+      this.local.ensureCurrent?.(); // ein abgebrochener Lauf fragt keine weitere Seite mehr an
       const res = await this.api.pull(cursor);
       for (const rec of res.records) {
         cursor = Math.max(cursor, rec.seq);

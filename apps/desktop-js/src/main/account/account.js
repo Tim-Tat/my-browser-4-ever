@@ -1,7 +1,7 @@
 const os = require('os');
 const k = require('./keys');
 const { Api, ApiError, normalizeServerUrl } = require('./api');
-const { SyncEngine, COLLECTIONS } = require('./sync');
+const { SyncEngine, COLLECTIONS, guardLocal } = require('./sync');
 
 const DAY = 24 * 3600 * 1000;
 const defaultCategories = () => ({ spaces: true, tabs: true, archive: true, bookmarks: true, settings: true, history: false });
@@ -234,19 +234,31 @@ class AccountManager {
 
   async sync(local) {
     if (!this.signedIn) return null;
-    const token = this.data.token; // Wurde währenddessen abgemeldet, wird nichts mehr zurückgeschrieben
+    // Der Lauf gehört zur Sitzung, mit der er beginnt. Abmelden oder ein Kontowechsel beendet ihn: Er
+    // sammelt, übernimmt und lädt nichts mehr, auch wenn die Abmeldung am Server fehlschlug und das
+    // alte Token dort noch gilt. Danach wird auch nichts mehr zurückgeschrieben.
+    const token = this.data.token;
+    const isCurrent = () => this.data.token === token;
     const replayBefore = [...(this.data.replay || [])];
     const state = { cursor: this.data.cursor || 0, map: this.data.map || {}, replay: [...replayBefore], pending: this.data.pending || [] };
-    const engine = new SyncEngine({ api: this.api(), dek: k.unb64(this.data.dek), local, state, now: this.now });
+    const guarded = guardLocal(local, isCurrent, 'Sync abgebrochen: abgemeldet oder anderes Konto');
+    const engine = new SyncEngine({ api: this.api(), dek: k.unb64(this.data.dek), local: guarded, state, now: this.now });
     try {
-      this.lastSync = await engine.sync(this.data.categories);
-      this.data.lastError = null;
+      const summary = await engine.sync(this.data.categories);
+      if (isCurrent()) {
+        this.lastSync = summary;
+        this.data.lastError = null;
+      }
     } catch (err) {
+      // Ergebnis und Fehler gehören zur Sitzung, mit der der Lauf begann. Ist inzwischen abgemeldet
+      // oder ein anderes Konto angemeldet, darf eine verspätete 401 dessen Zugangsdaten nicht verwerfen.
+      // Der Abbruch selbst ist dann kein Fehler, den jemand sehen müsste.
+      if (!isCurrent()) return null;
       this.data.lastError = err.code || 'sync_failed';
       if (err.status === 401) this.discardLocal();
       throw err;
     } finally {
-      if (this.data.token === token) {
+      if (isCurrent()) {
         this.data.cursor = state.cursor;
         this.data.map = state.map;
         // Nur entfernen, was dieser Lauf nachgeladen hat. Eine währenddessen eingeschaltete
@@ -258,7 +270,7 @@ class AccountManager {
         this.save();
       }
     }
-    return this.lastSync;
+    return isCurrent() ? this.lastSync : null;
   }
 
   // Höchstens ein Lebenszeichen pro 24 Stunden. Sync zählt nicht als Nutzung.

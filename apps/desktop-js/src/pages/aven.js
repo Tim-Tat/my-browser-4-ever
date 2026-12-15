@@ -782,7 +782,6 @@ async function vaultOpen(st) {
   const listBox = h('div', { class: 'list' });
   const panel = h('div');
   const search = h('input', { type: 'search', placeholder: 'Einträge durchsuchen' });
-  let revealTimer = null;
 
   const drawList = () => {
     const q = search.value.trim().toLowerCase();
@@ -794,6 +793,9 @@ async function vaultOpen(st) {
     const meta = h('div', { class: 'meta' }, [item.username, item.url].filter(Boolean).join(' · '));
     const confirmDelete = h('button', { class: 'small danger' }, 'Löschen');
     let armed = false;
+    // Jeder Eintrag verbirgt sein Passwort selbst. Ein gemeinsamer Timer liesse das zuerst gezeigte
+    // Passwort stehen, sobald innerhalb von 10 Sekunden ein zweites angezeigt wird.
+    let hideTimer = null;
     confirmDelete.addEventListener('click', async () => {
       if (!armed) { armed = true; confirmDelete.textContent = 'Wirklich löschen?'; setTimeout(() => { armed = false; confirmDelete.textContent = 'Löschen'; }, 3000); return; }
       await vaultCall('vault:remove', item.id);
@@ -807,8 +809,8 @@ async function vaultOpen(st) {
         const full = await vaultCall('vault:get', item.id);
         meta.textContent = full.password;
         meta.classList.add('mono');
-        clearTimeout(revealTimer);
-        revealTimer = setTimeout(() => { meta.textContent = [item.username, item.url].filter(Boolean).join(' · '); meta.classList.remove('mono'); }, 10000);
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => { meta.textContent = [item.username, item.url].filter(Boolean).join(' · '); meta.classList.remove('mono'); }, 10000);
       } }, 'Anzeigen'),
       h('button', { class: 'small', onclick: () => editor(item.id) }, 'Bearbeiten'),
       confirmDelete);

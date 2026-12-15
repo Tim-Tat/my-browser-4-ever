@@ -46,6 +46,7 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
   let panelOpen = false;
   let closing = false;
   let ending = null; // laufendes endSession()
+  let generation = 0; // zählt beendete Sitzungen; eine laufende Vorbereitung prüft, ob ihre noch gilt
   let nextTab = 1;
   const tabs = new Map(); // id -> { view, url, title }
   let activeId = null;
@@ -170,7 +171,11 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
     const cfg = readConfig();
     const binary = findTorBinary({ configured: cfg.torPath, userDataDir, resourcesDir });
     if (!binary) return { __error: 'tor_missing' };
+    const gen = generation;
     const hash = await sha256File(binary);
+    // Während des Hashens kann das Fenster geschlossen oder die Notfallaktion ausgelöst worden sein.
+    // Dann ist Tor schon gestoppt; ein Start jetzt liefe ohne Fenster und ohne Aufsicht weiter.
+    if (gen !== generation) return { __error: 'session_ended' };
     if (cfg.torSha256 && cfg.torSha256 !== hash) return { __error: 'tor_hash_mismatch' };
     if (!cfg.torSha256) writeConfig({ torSha256: hash, torPath: binary }); // beim ersten Mal merken, danach nur noch dieses Programm
     await tor.start(binary, { bridges: cfg.bridges, pluginPath: cfg.pluginPath || null });
@@ -209,12 +214,15 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
       width: 1180, height: 780, minWidth: 720, minHeight: 440, backgroundColor: '#0f0a02', title: 'Aven Onion-Modus',
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
+    const own = win;
     win.setMenuBarVisibility(false);
     win.loadFile(path.join(uiDir, 'index.html'));
     win.on('resize', layout);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
-    win.on('closed', () => { win = null; endSession(); });
+    // Nur das aktuelle Fenster beendet die Sitzung. Schliesst teardown() es selbst, läuft das Beenden
+    // schon; ein spätes Ereignis eines alten Fensters darf eine neu geöffnete Sitzung nicht treffen.
+    win.on('closed', () => { if (win !== own) return; win = null; endSession(); });
     // Verhindert, dass der Fensterinhalt im Taskwechsler sichtbar bleibt.
     win.on('blur', () => { shielded = true; refreshVisibility(); send('privacy-shield', true); });
     win.on('focus', () => { shielded = false; refreshVisibility(); send('privacy-shield', false); });
@@ -232,10 +240,13 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
 
   // Beendet die Sitzung: Fenster zu, Tor aus, Sitzungsdaten verwerfen, Container sperren, Schlüssel verwerfen.
   // Ein open() währenddessen wartet auf `ending`; das Aufräumen betrifft nur die Sitzung, die hier endet.
+  // Nach dem Aufräumen nimmt endSession() wieder Aufträge an, damit eine spätere Notfallaktion Tor
+  // in jedem Fall stoppt.
   function endSession() {
     if (closing) return ending || Promise.resolve();
     closing = true;
-    ending = teardown().finally(() => { ending = null; });
+    generation += 1; // eine laufende Vorbereitung von connectTor() startet Tor danach nicht mehr
+    ending = teardown().finally(() => { ending = null; closing = false; });
     return ending;
   }
 
