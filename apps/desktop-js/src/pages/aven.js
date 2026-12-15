@@ -274,6 +274,7 @@ const ERRORS = {
   invalid_code: 'Der Code ist ungültig.',
   totp_already_enabled: 'Der zweite Faktor ist schon aktiv. Zum Ändern zuerst abschalten, dann neu einrichten.',
   not_ready: 'Der Export ist noch nicht fertig.',
+  sync_cancelled: 'Der Sync wurde wegen der Notfallaktion abgebrochen.',
 };
 
 // Ruft eine Aktion auf und wirft bei einem Fehler eine verständliche Meldung.

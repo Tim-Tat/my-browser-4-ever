@@ -19,6 +19,19 @@ function stableStringify(value) {
 
 const hashOf = (data) => crypto.createHash('sha256').update(stableStringify(data)).digest('hex');
 
+// Bricht einen laufenden Abgleich ab, sobald isCurrent() false liefert (z. B. nach der Notfallaktion).
+// Abbrechen statt leer melden: Ein leeres collect() läse push() als „lokal alles gelöscht“ und lüde
+// Löschmarken hoch; ein zurückgestelltes apply() würde ein späterer Lauf wiederherstellen.
+function guardLocal(local, isCurrent) {
+  const check = () => {
+    if (!isCurrent()) throw Object.assign(new Error('Sync wegen der Notfallaktion abgebrochen'), { code: 'sync_cancelled' });
+  };
+  return {
+    collect: (...args) => { check(); return local.collect(...args); },
+    apply: (...args) => { check(); return local.apply(...args); },
+  };
+}
+
 // Gleicht lokale Daten mit dem Server ab. Der Server sieht nur Chiffretext.
 //   local.collect()                  -> { sammlung: [{ id, data }] }
 //   local.apply(sammlung, id, data)  -> übernimmt einen Eintrag oder löscht ihn (data = null)
@@ -167,4 +180,4 @@ class SyncEngine {
   }
 }
 
-module.exports = { SyncEngine, COLLECTIONS, DEFER, stableStringify, hashOf };
+module.exports = { SyncEngine, COLLECTIONS, DEFER, stableStringify, hashOf, guardLocal };

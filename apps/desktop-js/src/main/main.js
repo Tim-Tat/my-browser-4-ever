@@ -8,7 +8,7 @@ const { Downloads } = require('./downloads');
 const { buildExport, historyToCsv, toHtmlReport } = require('./exporter');
 const { runPanic, PANIC_NOTE } = require('./panic');
 const { AccountManager } = require('./account/account');
-const { DEFER } = require('./account/sync');
+const { DEFER, guardLocal } = require('./account/sync');
 const { Vault } = require('./vault/vault');
 const { TorManager } = require('./darkweb/tor');
 const { createDarkweb } = require('./darkweb/darkweb');
@@ -715,17 +715,18 @@ const syncAdapter = {
   },
 };
 
+// Jeder Sync läuft hierüber, der automatische wie der über den Sync-Knopf: Löst der Nutzer währenddessen
+// die Notfallaktion aus, bricht der Lauf ab. Er befüllt lokal nichts mehr und lädt keine Löschmarken hoch.
+function syncGuarded() {
+  const epoch = syncEpoch;
+  return account.sync(guardLocal(syncAdapter, () => epoch === syncEpoch));
+}
+
 async function runSync() {
   if (syncing || !account.signedIn) return null;
   syncing = true;
   try {
-    // Trifft die Antwort erst nach einer Notfallbereinigung ein, darf sie lokal nichts mehr befüllen.
-    const epoch = syncEpoch;
-    const live = {
-      collect: () => (epoch === syncEpoch ? syncAdapter.collect() : {}),
-      apply: (...args) => (epoch === syncEpoch ? syncAdapter.apply(...args) : DEFER),
-    };
-    return await account.sync(live);
+    return await syncGuarded();
   } catch {
     return null; // Fehler steht in account.status().lastError
   } finally {
@@ -744,7 +745,7 @@ const accountActions = {
   'account:sync': async () => {
     if (syncing) return account.status();
     syncing = true;
-    try { await account.sync(syncAdapter); } finally { syncing = false; }
+    try { await syncGuarded(); } finally { syncing = false; }
     return account.status();
   },
   'account:password': (p) => account.changePassword(p),
