@@ -239,11 +239,18 @@ class AccountManager {
     const state = { cursor: this.data.cursor || 0, map: this.data.map || {}, replay: [...replayBefore], pending: this.data.pending || [] };
     const engine = new SyncEngine({ api: this.api(), dek: k.unb64(this.data.dek), local, state, now: this.now });
     try {
-      this.lastSync = await engine.sync(this.data.categories);
-      this.data.lastError = null;
+      const summary = await engine.sync(this.data.categories);
+      if (this.data.token === token) {
+        this.lastSync = summary;
+        this.data.lastError = null;
+      }
     } catch (err) {
-      this.data.lastError = err.code || 'sync_failed';
-      if (err.status === 401) this.discardLocal();
+      // Ergebnis und Fehler gehören zur Sitzung, mit der der Lauf begann. Ist inzwischen abgemeldet
+      // oder ein anderes Konto angemeldet, darf eine verspätete 401 dessen Zugangsdaten nicht verwerfen.
+      if (this.data.token === token) {
+        this.data.lastError = err.code || 'sync_failed';
+        if (err.status === 401) this.discardLocal();
+      }
       throw err;
     } finally {
       if (this.data.token === token) {
@@ -258,7 +265,7 @@ class AccountManager {
         this.save();
       }
     }
-    return this.lastSync;
+    return this.data.token === token ? this.lastSync : null;
   }
 
   // Höchstens ein Lebenszeichen pro 24 Stunden. Sync zählt nicht als Nutzung.

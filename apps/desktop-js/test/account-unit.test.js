@@ -43,6 +43,43 @@ test('Sync: nach einer Abmeldung während des Laufs wird nichts mehr zurückgesc
   for (const field of ['cursor', 'map', 'replay', 'pending']) assert.strictEqual(m.data[field], undefined, `${field} wurde nicht wieder angelegt`);
 });
 
+// Hält eine Serverantwort zurück, bis der Test sie freigibt.
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test('Sync: eine verspätete 401 von Konto A meldet das inzwischen angemeldete Konto B nicht ab', async () => {
+  const m = manager();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(k.newDek()) });
+  const pull = deferred();
+  m.api = () => ({ push: async () => ({ rejected: [] }), pull: () => pull.promise });
+  const running = m.sync({ collect: () => ({}), apply: () => {} });
+
+  // Während A noch auf den Server wartet: abmelden und mit B anmelden.
+  m.discardLocal();
+  const dekB = k.newDek();
+  m.adopt({ token: 'tok-b', accountId: 'b', mode: 'normal', dek: dekB, kdfSalt: 'salz', email: 'b@example.org', authKey: 'auth-b' });
+  pull.reject(new ApiError(401, 'unauthorized')); // A's Sitzung gilt am Server nicht mehr
+  await running.catch(() => {});
+
+  assert.strictEqual(m.signedIn, true, 'B bleibt angemeldet');
+  assert.strictEqual(m.data.token, 'tok-b');
+  assert.strictEqual(m.data.dek, k.b64(dekB), 'B behält seinen Schlüssel');
+  assert.strictEqual(m.status().lastError, null, 'A\'s Fehler erscheint nicht bei B');
+});
+
+test('Sync: eine 401 der eigenen Sitzung verwirft die Zugangsdaten weiterhin', async () => {
+  const m = manager();
+  Object.assign(m.data, { serverUrl: 'https://sync.example', token: 'tok-a', dek: k.b64(k.newDek()) });
+  m.api = () => ({ push: async () => ({ rejected: [] }), pull: async () => { throw new ApiError(401, 'unauthorized'); } });
+  await assert.rejects(m.sync({ collect: () => ({}), apply: () => {} }), { status: 401 });
+  assert.strictEqual(m.signedIn, false);
+  assert.strictEqual(m.data.lastError, 'unauthorized');
+});
+
 test('Wiederherstellung: der Server stellt eine neue Sitzung aus, kein erneuter Login nötig', async () => {
   const m = manager();
   m.data.serverUrl = 'https://sync.example';
