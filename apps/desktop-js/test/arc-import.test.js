@@ -40,11 +40,42 @@ test('Adressen: nur was Aven selbst öffnet (http, https, lokale Dateien)', () =
   assert.strictEqual(cleanUrl(`https://a.ch/${'x'.repeat(9000)}`), null);
 });
 
-test('IDs: nur sichere Zeichen, mit Präfix', () => {
+// Dieselbe Regel, die der Sync-Server für Datensatz-IDs anwendet, direkt aus seinem Code gelesen.
+const SERVER_ID = new RegExp(fs.readFileSync(path.join(__dirname, '..', 'server', 'src', 'app.js'), 'utf8').match(/const ID_RE = \/(.+)\/;/)[1]);
+
+test('IDs: einfache Arc-IDs behalten ihren Namen, alle anderen bekommen einen festen Hash', () => {
   assert.strictEqual(avenId('4F2A-11'), 'arc-4F2A-11');
-  assert.strictEqual(avenId('a"><img>'), 'arc-aimg');
+  assert.strictEqual(avenId('x'.repeat(60)), `arc-${'x'.repeat(60)}`);
+  const dotted = avenId('thebrowser.company.defaultSpace');
+  assert.match(dotted, /^arc_[0-9a-f]{40}$/);
+  assert.strictEqual(avenId('thebrowser.company.defaultSpace'), dotted);
+  assert.notStrictEqual(avenId('thebrowser.company.otherSpace'), dotted);
+  assert.match(avenId('a"><img>'), /^arc_[0-9a-f]{40}$/);
+  assert.match(avenId('x'.repeat(61)), /^arc_[0-9a-f]{40}$/);
+  for (const raw of ['4F2A-11', 'x'.repeat(60), 'x'.repeat(200), 'thebrowser.company.defaultSpace', 'ä ö/ü']) assert.match(avenId(raw), SERVER_ID, raw);
   assert.strictEqual(avenId(''), null);
   assert.strictEqual(avenId(null), null);
+});
+
+test('IDs: der ganze Import passt zur Regel des Sync-Servers, auch mit Arcs Namen mit Punkten', () => {
+  const p = parsed();
+  p.spaces[0].arcId = 'thebrowser.company.defaultPersonalSpace';
+  p.spaces[0].pinned[0].arcId = 'x'.repeat(70);
+  p.archive[0].spaceArcId = 'thebrowser.company.defaultPersonalSpace';
+  const opts = { spaces: true, openTabs: true, favorites: true, archive: true };
+  const plan = planImport(p, { existing: none(), options: opts, fallbackColors: COLORS, now: NOW });
+  const ids = [...plan.spaces, ...plan.tabs, ...plan.bookmarks, ...plan.archive].map((x) => x.id);
+  for (const id of ids) assert.match(id, SERVER_ID);
+  assert.strictEqual(new Set(ids).size, ids.length);
+  assert.strictEqual(plan.archive[0].spaceId, plan.spaces[0].id);
+  assert.ok(plan.tabs.filter((t) => t.spaceId === plan.spaces[0].id).length > 0);
+  // Gleiche Eingabe, gleiche IDs: ein zweiter Lauf findet alles wieder.
+  const existing = {
+    spaceIds: plan.spaces.map((s) => s.id), tabIds: plan.tabs.map((t) => t.id),
+    bookmarkIds: plan.bookmarks.map((b) => b.id), bookmarkUrls: [], archiveIds: plan.archive.map((a) => a.id),
+  };
+  const again = planImport(p, { existing, options: opts, fallbackColors: COLORS, now: NOW });
+  assert.strictEqual(again.counts.alreadyPresent, ids.length);
 });
 
 test('Spaces: Little-Arc-Fenster fallen weg, Namen, Emoji und Farben werden übernommen', () => {

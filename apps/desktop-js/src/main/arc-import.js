@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { isAllowedUrl } = require('./urls');
@@ -15,6 +16,7 @@ const NAME_MAX = 30;
 const TITLE_MAX = 500;
 const URL_MAX = 8192;
 const MAX_DEPTH = 32;
+const SYNC_ID_MAX = 64;
 
 class ArcImportError extends Error {
   constructor(code) {
@@ -77,10 +79,14 @@ function appleDateToMs(seconds) {
   return typeof seconds === 'number' && Number.isFinite(seconds) ? Math.round(APPLE_EPOCH_MS + seconds * 1000) : null;
 }
 
-// Arc-IDs sind UUIDs oder feste Namen wie "thebrowser.company.default…". Für Aven nur sichere Zeichen.
+// Arc-IDs sind UUIDs oder feste Namen wie "thebrowser.company.default…". Der Sync-Server nimmt nur
+// /^[A-Za-z0-9_-]{1,64}$/ an und verwirft sonst den ganzen Stapel. Passt eine ID nicht, ersetzt sie ein
+// fester Hash: Ein zweiter Import ergibt dieselbe ID. "arc_" statt "arc-" hält beide Formen getrennt.
 function avenId(raw) {
-  const clean = String(raw ?? '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80);
-  return clean ? `arc-${clean}` : null;
+  const text = String(raw ?? '');
+  if (!text) return null;
+  if (/^[A-Za-z0-9_-]+$/.test(text) && text.length + 4 <= SYNC_ID_MAX) return `arc-${text}`;
+  return `arc_${crypto.createHash('sha256').update(text).digest('hex').slice(0, 40)}`;
 }
 
 function cleanText(value, max) {

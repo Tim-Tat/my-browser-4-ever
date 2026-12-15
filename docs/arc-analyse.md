@@ -90,7 +90,7 @@ Ort: „Datenschutz & meine Daten“ → „Aus Arc übernehmen“. Code: `apps/
 | Arc-, Chrome- und Erweiterungsseiten, `about:`, `blob:` | Nicht übernommen; nur was Aven selbst öffnet (http, https, file) |
 | Eigenes Profil pro Space | Nicht übernommen, weil Aven die Login-Trennung (ADR 0002) noch nicht umsetzt; die Vorschau weist darauf hin |
 
-- IDs bekommen das Präfix `arc-`. Ein zweiter Import übernimmt nur, was noch fehlt.
+- IDs bekommen das Präfix `arc-`. Arc-Namen mit Punkten wie `thebrowser.company.…` oder zu lange IDs werden zu einem festen Hash `arc_…`, weil der Sync-Server nur `[A-Za-z0-9_-]{1,64}` annimmt. Ein zweiter Import übernimmt nur, was noch fehlt.
 - Tabs laden erst beim Anklicken, wie alle Tabs in Aven (ADR 0003).
 - Die Vorschau zeigt nur Namen der Spaces und Zahlen, keine Adressen.
 
