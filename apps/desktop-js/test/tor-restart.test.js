@@ -72,6 +72,78 @@ test('Stopp, bevor der Prozess überhaupt gestartet ist: es wird keiner mehr ges
   }
 });
 
+// Merkt sich jeden Prozess, den der Manager startet, auch einen, den er gleich wieder aus den Augen verliert.
+function recordProcesses(tor) {
+  const spawned = [];
+  let current = tor.proc;
+  Object.defineProperty(tor, 'proc', {
+    configurable: true,
+    get: () => current,
+    set: (proc) => { if (proc && !spawned.includes(proc)) spawned.push(proc); current = proc; },
+  });
+  // Räumt auch einen verwaisten Prozess ab, damit ein fehlschlagender Test nichts weiterlaufen lässt.
+  const killAll = () => { for (const proc of spawned) { try { proc.kill(); } catch { /* schon beendet */ } } };
+  return { spawned, killAll };
+}
+
+test('Zwei Verbindungsversuche kurz nacheinander: nur ein Tor-Prozess, beide bekommen denselben Start', async () => {
+  // Kurzes Zeitlimit nur, damit ein hängender Start den Testlauf nicht zwei Minuten aufhält.
+  const tor = new TorManager({ command: process.execPath, prefixArgs: [FAKE_TOR], startupTimeoutMs: 5000 });
+  const { spawned, killAll } = recordProcesses(tor);
+  try {
+    const first = tor.start('x'); // z. B. did-finish-load des Fensters
+    const second = tor.start('x'); // und der Verbinden-Knopf, bevor der erste Start einen Port hat
+    const results = await Promise.race([Promise.all([first, second]), sleep(3000).then(() => null)]);
+
+    assert.strictEqual(spawned.length, 1, 'es läuft genau ein Tor-Prozess');
+    assert.ok(results, 'beide Aufrufe sind erledigt, keiner hängt');
+    const [a, b] = results;
+    assert.strictEqual(a.state, 'ready');
+    assert.deepStrictEqual(b, a, 'der zweite Aufruf bekommt das Ergebnis des ersten Starts');
+    assert.strictEqual(tor.proc, spawned[0]);
+  } finally {
+    await tor.stop();
+    killAll();
+  }
+});
+
+test('Zweiter Aufruf, während der Prozess schon bootet: er wartet auf denselben Start', async () => {
+  const tor = new TorManager({ command: process.execPath, prefixArgs: [SILENT_TOR], startupTimeoutMs: 400 });
+  const { spawned, killAll } = recordProcesses(tor);
+  try {
+    const first = settledResult(tor.start('x'));
+    await waitFor(() => tor.proc);
+    const second = settledResult(tor.start('x'));
+
+    assert.strictEqual(await first, 'fehler:Tor hat sich nicht rechtzeitig verbunden.');
+    assert.strictEqual(await second, 'fehler:Tor hat sich nicht rechtzeitig verbunden.', 'kein „starting“ als Erfolg');
+    assert.strictEqual(spawned.length, 1);
+  } finally {
+    await tor.stop();
+    killAll();
+  }
+});
+
+test('Stopp bricht einen gemeinsamen Start für beide Aufrufer ab; der nächste Start beginnt neu', async () => {
+  const tor = new TorManager({ command: process.execPath, prefixArgs: [FAKE_TOR] });
+  const { spawned, killAll } = recordProcesses(tor);
+  try {
+    const first = tor.start('x');
+    const second = tor.start('x');
+    await tor.stop(); // Fenster zu, bevor Tor einen Port hat
+    await assert.rejects(first, /abgebrochen/);
+    await assert.rejects(second, /abgebrochen/);
+    assert.strictEqual(spawned.length, 0, 'abgebrochen, bevor ein Prozess lief');
+
+    const status = await tor.start('x'); // hängt nicht am abgebrochenen Start
+    assert.strictEqual(status.state, 'ready');
+    assert.strictEqual(spawned.length, 1);
+  } finally {
+    await tor.stop();
+    killAll();
+  }
+});
+
 test('Zeitablauf ohne Stopp: Start scheitert wie bisher und räumt seinen Ordner auf', async () => {
   const tor = new TorManager({ command: process.execPath, prefixArgs: [SILENT_TOR], startupTimeoutMs: 300 });
   const starting = tor.start('x');

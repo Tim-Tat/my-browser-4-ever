@@ -76,6 +76,7 @@ class TorManager extends EventEmitter {
     this.stopping = false;
     this.generation = 0; // zählt jedes stop(); ein Start, der davor begann, gilt danach als abgebrochen
     this.cancelStart = null; // beendet einen laufenden Start (Zeitlimit weg, Promise erledigt)
+    this.starting = null; // Promise des laufenden Starts; weitere Aufrufe warten darauf
     this.state = { state: 'stopped', progress: 0, port: null, error: null };
   }
 
@@ -88,8 +89,20 @@ class TorManager extends EventEmitter {
     this.emit('status', this.status());
   }
 
-  async start(binary, { bridges = [], pluginPath = null } = {}) {
+  // Ein zweiter Aufruf während eines laufenden Starts bekommt dessen Ergebnis. Er darf keinen
+  // zweiten Prozess starten: `this.proc` ist erst nach dem Port und dem spawn gesetzt, und der
+  // erste Prozess liefe danach unbemerkt weiter.
+  async start(binary, options) {
+    if (this.starting) return this.starting;
     if (this.proc) return this.status();
+    const run = this.launch(binary, options);
+    this.starting = run;
+    const done = () => { if (this.starting === run) this.starting = null; };
+    run.then(done, done);
+    return run;
+  }
+
+  async launch(binary, { bridges = [], pluginPath = null } = {}) {
     this.stopping = false;
     const generation = this.generation;
     const port = await freePort();
@@ -173,6 +186,7 @@ class TorManager extends EventEmitter {
   async stop() {
     this.generation += 1;
     this.stopping = true;
+    this.starting = null; // ein Start nach diesem Stopp beginnt neu, statt am abgebrochenen zu hängen
     if (this.cancelStart) this.cancelStart(); // laufender Start: Zeitlimit weg, Aufrufer bekommt „abgebrochen“
     const proc = this.proc;
     this.kill();
