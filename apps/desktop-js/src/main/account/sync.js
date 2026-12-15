@@ -67,18 +67,17 @@ class SyncEngine {
   async sync(enabled) {
     const on = COLLECTIONS.filter((c) => enabled[c]);
     const summary = { pushed: 0, pulled: 0, deleted: 0, failed: 0, rejected: 0 };
-    // Neues Gerät (noch nie abgeglichen): erst den Kontostand holen. Sonst überschreiben lokale
-    // Standardwerte (z. B. Verlauf aus, Aufbewahrungsfristen) die vorhandenen Einstellungen.
+    // Erst den Kontostand holen, dann hochladen. Sonst überschreiben lokale Standardwerte
+    // (z. B. Verlauf aus, Aufbewahrungsfristen) die vorhandenen Einträge im Konto.
+    // Neues Gerät (noch nie abgeglichen): alles ab Anfang, das schliesst nachzuladende Kategorien ein.
+    // Sonst: neu eingeschaltete Kategorien ab Anfang nachladen, ohne den gemeinsamen Cursor zu verschieben.
     const firstSync = this.state.cursor === 0;
+    const replay = this.state.replay.filter((c) => on.includes(c));
     if (firstSync) await this.pull(on, summary);
+    else if (replay.length) await this.pull(replay, summary, 0);
+    if (replay.length) this.state.replay = this.state.replay.filter((c) => !replay.includes(c));
     await this.push(on, summary);
     if (!firstSync) await this.pull(on, summary);
-    // Neu eingeschaltete Kategorien ab Anfang nachladen, ohne den gemeinsamen Cursor zu verschieben.
-    const replay = this.state.replay.filter((c) => on.includes(c));
-    if (replay.length) {
-      await this.pull(replay, summary, 0);
-      this.state.replay = this.state.replay.filter((c) => !replay.includes(c));
-    }
     this.retryPending(on, summary);
     return summary;
   }

@@ -92,3 +92,75 @@ test('Neues Gerät: erst den Kontostand holen, lokale Standardwerte überschreib
   assert.deepStrictEqual(lokal, kontoWerte, 'Kontoeinstellungen sind lokal übernommen');
   assert.deepStrictEqual(pushed, [], 'Es wurde nichts hochgeladen, was die Kontoeinstellungen überschreibt');
 });
+
+test('Später eingeschaltete Kategorie: erst den Kontostand nachladen, lokale Standardwerte überschreiben ihn nicht', async () => {
+  const dek = k.newDek();
+  const kontoWerte = { historyEnabled: false, historyRetentionDays: 7 };
+  const api = fakeApi(dek, [
+    { collection: 'settings', id: 'main', data: kontoWerte },
+    { collection: 'bookmarks', id: 'b1', data: { url: 'https://b.example' } },
+  ]);
+  const pushed = [];
+  api.push = async (records) => { pushed.push(...records); return { rejected: [] }; };
+
+  let lokal = { historyEnabled: true, historyRetentionDays: 90 }; // Standardwerte dieses Geräts
+  const bookmarks = new Map();
+  const local = {
+    collect: (collections) => ({
+      settings: collections.includes('settings') ? [{ id: 'main', data: { ...lokal } }] : [],
+      bookmarks: [...bookmarks.entries()].map(([id, data]) => ({ id, data })),
+    }),
+    apply: (collection, id, data) => {
+      if (collection === 'settings') lokal = { ...data };
+      else bookmarks.set(id, data);
+    },
+  };
+  const state = { cursor: 0, map: {}, replay: [] };
+  const engine = new SyncEngine({ api, dek, local, state });
+
+  // Erst nur Lesezeichen: Der gemeinsame Cursor rückt über den Einstellungs-Eintrag hinweg.
+  await engine.sync({ bookmarks: true, settings: false });
+  assert.strictEqual(state.cursor, 2);
+  pushed.length = 0;
+
+  // Einstellungen werden eingeschaltet (AccountManager.setCategories trägt sie zum Nachladen ein).
+  state.replay.push('settings');
+  await engine.sync({ bookmarks: true, settings: true });
+
+  assert.deepStrictEqual(lokal, kontoWerte, 'Kontoeinstellungen sind lokal übernommen');
+  assert.deepStrictEqual(pushed.filter((r) => r.collection === 'settings'), [], 'Standardwerte wurden nicht hochgeladen');
+  assert.deepStrictEqual(state.replay, []);
+});
+
+test('Später eingeschaltete Kategorie: lokale Einträge, die das Konto nicht kennt, werden nach dem Nachladen hochgeladen', async () => {
+  const dek = k.newDek();
+  const api = fakeApi(dek, [
+    { collection: 'bookmarks', id: 'b1', data: { url: 'https://konto.example' } },
+    { collection: 'history', id: 'h1', data: { url: 'https://h.example' } },
+  ]);
+  const pushed = [];
+  api.push = async (records) => { pushed.push(...records); return { rejected: [] }; };
+
+  const bookmarks = new Map([
+    ['b1', { url: 'https://alt.example' }], // gleicher Eintrag, lokal veraltet
+    ['b2', { url: 'https://nur-lokal.example' }], // gibt es im Konto nicht
+  ]);
+  const local = {
+    collect: (collections) => ({
+      bookmarks: collections.includes('bookmarks') ? [...bookmarks.entries()].map(([id, data]) => ({ id, data })) : [],
+      history: [],
+    }),
+    apply: (collection, id, data) => { if (collection === 'bookmarks') bookmarks.set(id, data); },
+  };
+  const state = { cursor: 0, map: {}, replay: [] };
+  const engine = new SyncEngine({ api, dek, local, state });
+
+  await engine.sync({ history: true, bookmarks: false });
+  pushed.length = 0;
+
+  state.replay.push('bookmarks');
+  await engine.sync({ history: true, bookmarks: true });
+
+  assert.deepStrictEqual(bookmarks.get('b1'), { url: 'https://konto.example' }, 'Kontostand gilt');
+  assert.deepStrictEqual(pushed.map((r) => `${r.collection}/${r.id}`), ['bookmarks/b2'], 'nur der lokale Eintrag wird hochgeladen');
+});
