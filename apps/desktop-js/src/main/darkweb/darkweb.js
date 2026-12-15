@@ -214,12 +214,15 @@ function createDarkweb({ BrowserWindow, WebContentsView, session, ipcMain, dialo
       width: 1180, height: 780, minWidth: 720, minHeight: 440, backgroundColor: '#0f0a02', title: 'Aven Onion-Modus',
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
     });
+    const own = win;
     win.setMenuBarVisibility(false);
     win.loadFile(path.join(uiDir, 'index.html'));
     win.on('resize', layout);
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (e) => e.preventDefault());
-    win.on('closed', () => { win = null; endSession(); });
+    // Nur das aktuelle Fenster beendet die Sitzung. Schliesst teardown() es selbst, läuft das Beenden
+    // schon; ein spätes Ereignis eines alten Fensters darf eine neu geöffnete Sitzung nicht treffen.
+    win.on('closed', () => { if (win !== own) return; win = null; endSession(); });
     // Verhindert, dass der Fensterinhalt im Taskwechsler sichtbar bleibt.
     win.on('blur', () => { shielded = true; refreshVisibility(); send('privacy-shield', true); });
     win.on('focus', () => { shielded = false; refreshVisibility(); send('privacy-shield', false); });

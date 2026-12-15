@@ -169,3 +169,19 @@ test('Nach dem Beenden nimmt endSession() wieder Aufträge an: eine spätere Not
     cleanup();
   }
 });
+
+test('Ein verspätetes „closed“ des alten Fensters beendet die neu geöffnete Sitzung nicht', async () => {
+  const { dw, calls, windows, cleanup } = setupWithTor();
+  try {
+    await dw.open();
+    await dw.endSession();
+    await dw.open();
+    windows[0].handlers.closed(); // das alte Fenster meldet sich erst jetzt als geschlossen
+
+    assert.strictEqual(dw.isOpen(), true, 'das neue Fenster bleibt offen');
+    assert.notStrictEqual(dw.getSession(), null);
+    assert.strictEqual(calls.stop, 1, 'Tor der neuen Sitzung läuft weiter');
+  } finally {
+    cleanup();
+  }
+});
