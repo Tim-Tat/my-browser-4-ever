@@ -59,6 +59,9 @@ function createApp(config, { mailer: injectedMailer, now: clock = Date.now } = {
   const stats = { requests: 0, errors: 0 };
 
   const q = (sql) => db.prepare(sql);
+  // Beim Start läuft noch kein Export. Was auf "processing" steht, wurde von einem Neustart unterbrochen:
+  // neu einreihen, sonst hinge der Auftrag für immer und blockierte jeden neuen Export des Kontos.
+  q("UPDATE exports SET status = 'queued' WHERE status = 'processing'").run();
   const accountById = (id) => q('SELECT * FROM accounts WHERE id = ?').get(id);
   const accountByEmail = (email) => q('SELECT * FROM accounts WHERE email_index = ?').get(c.emailIndex(config.searchKey, email));
 

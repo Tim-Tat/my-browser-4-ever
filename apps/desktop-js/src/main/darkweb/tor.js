@@ -74,6 +74,8 @@ class TorManager extends EventEmitter {
     this.proc = null;
     this.dataDir = null;
     this.stopping = false;
+    this.generation = 0; // zählt jedes stop(); ein Start, der davor begann, gilt danach als abgebrochen
+    this.cancelStart = null; // beendet einen laufenden Start (Zeitlimit weg, Promise erledigt)
     this.state = { state: 'stopped', progress: 0, port: null, error: null };
   }
 
@@ -89,10 +91,13 @@ class TorManager extends EventEmitter {
   async start(binary, { bridges = [], pluginPath = null } = {}) {
     if (this.proc) return this.status();
     this.stopping = false;
+    const generation = this.generation;
     const port = await freePort();
-    this.dataDir = fs.mkdtempSync(path.join(this.tmpDir, 'aven-tor-'));
-    const torrc = path.join(this.dataDir, 'torrc');
-    fs.writeFileSync(torrc, buildTorrc({ port, dataDir: path.join(this.dataDir, 'data'), bridges, pluginPath }));
+    if (generation !== this.generation) throw new Error('Tor-Start wurde abgebrochen.'); // stop() kam dazwischen
+    const dataDir = fs.mkdtempSync(path.join(this.tmpDir, 'aven-tor-'));
+    this.dataDir = dataDir;
+    const torrc = path.join(dataDir, 'torrc');
+    fs.writeFileSync(torrc, buildTorrc({ port, dataDir: path.join(dataDir, 'data'), bridges, pluginPath }));
     this.setState({ state: 'starting', progress: 0, port: null, error: null });
 
     return new Promise((resolve, reject) => {
@@ -100,17 +105,34 @@ class TorManager extends EventEmitter {
         windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...this.extraEnv },
       });
       this.proc = proc;
+      // Alles hier gehört zu genau diesem Prozess. Zeitablauf, Ausgabe oder ein spätes Ende eines schon
+      // ersetzten Prozesses dürfen den nächsten Start weder beenden noch seinen Ordner löschen.
+      const current = () => this.proc === proc;
       let settled = false;
-      const finish = (err) => {
-        if (settled) return;
+      const settle = () => {
+        if (settled) return false;
         settled = true;
         clearTimeout(timer);
-        if (err) { this.setState({ state: 'failed', port: null, error: err.message }); this.cleanup(); reject(err); }
+        if (this.cancelStart === cancel) this.cancelStart = null;
+        return true;
+      };
+      const finish = (err) => {
+        if (!settle()) return;
+        if (err) { this.setState({ state: 'failed', port: null, error: err.message }); this.removeDir(dataDir); reject(err); }
         else resolve(this.status());
       };
-      const timer = setTimeout(() => { this.stopping = true; finish(new Error('Tor hat sich nicht rechtzeitig verbunden.')); this.kill(); }, this.startupTimeoutMs);
+      // Von stop() aufgerufen: kein „failed“, aufräumen erledigt stop() selbst.
+      const cancel = () => { if (settle()) reject(new Error('Tor-Start wurde abgebrochen.')); };
+      this.cancelStart = cancel;
+      const timer = setTimeout(() => {
+        if (!current()) return;
+        this.stopping = true;
+        finish(new Error('Tor hat sich nicht rechtzeitig verbunden.'));
+        try { proc.kill(); } catch { /* bereits beendet */ }
+      }, this.startupTimeoutMs);
       let buffer = '';
       proc.stdout.on('data', (chunk) => {
+        if (!current()) return;
         buffer += chunk.toString('utf8');
         const lines = buffer.split(/\r?\n/);
         buffer = lines.pop();
@@ -123,12 +145,13 @@ class TorManager extends EventEmitter {
       });
       proc.on('error', (err) => finish(new Error(`Tor konnte nicht gestartet werden: ${err.message}`)));
       proc.on('exit', (code) => {
+        if (!current()) return; // älterer, schon ersetzter Prozess
         this.proc = null;
         if (this.stopping) return;
         // Ein unerwartetes Ende heißt: alle Anfragen bleiben blockiert.
         finish(new Error(`Tor wurde unerwartet beendet (Code ${code}).`));
         if (this.state.state === 'ready') this.setState({ state: 'failed', port: null, error: `Tor wurde unerwartet beendet (Code ${code}).` });
-        this.cleanup();
+        this.removeDir(dataDir);
       });
     });
   }
@@ -137,15 +160,20 @@ class TorManager extends EventEmitter {
     if (this.proc) { try { this.proc.kill(); } catch { /* bereits beendet */ } }
   }
 
+  removeDir(dir) {
+    if (!dir) return;
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* wird beim nächsten Start ersetzt */ }
+    if (this.dataDir === dir) this.dataDir = null;
+  }
+
   cleanup() {
-    if (this.dataDir) {
-      try { fs.rmSync(this.dataDir, { recursive: true, force: true }); } catch { /* wird beim nächsten Start ersetzt */ }
-      this.dataDir = null;
-    }
+    this.removeDir(this.dataDir);
   }
 
   async stop() {
+    this.generation += 1;
     this.stopping = true;
+    if (this.cancelStart) this.cancelStart(); // laufender Start: Zeitlimit weg, Aufrufer bekommt „abgebrochen“
     const proc = this.proc;
     this.kill();
     if (proc) await new Promise((resolve) => { proc.once('exit', resolve); setTimeout(resolve, 3000); });
