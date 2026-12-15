@@ -15,6 +15,7 @@ const { TorManager } = require('./darkweb/tor');
 const { createDarkweb } = require('./darkweb/darkweb');
 const { generatePassword, estimateStrength, pwnedCount } = require('./vault/tools');
 const { normalizeInput, isAllowedUrl, isInternalUrl, internalUrl, originOf, PAGES_URL } = require('./urls');
+const { createPermissionRequestHandler } = require('./permissions');
 
 const PARTITION = 'persist:aven';
 const TOOLBAR_H = 52;
@@ -932,23 +933,13 @@ function setupSession() {
   const ses = siteSession();
   const savedDecision = (origin, permission) => profile.settings.permissions[origin]?.[permission];
 
-  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
-    if (ALLOWED_PERMISSIONS.has(permission)) return callback(true);
-    const label = ASKED_PERMISSIONS[permission];
-    if (!label) return callback(false);
-    const origin = originOf(details.requestingUrl);
-    const saved = savedDecision(origin, permission);
-    if (typeof saved === 'boolean') return callback(saved);
-    dialog.showMessageBox(win, {
-      type: 'question', buttons: ['Erlauben', 'Blockieren'], defaultId: 1, cancelId: 1,
-      message: `${new URL(origin).host} möchte auf ${label} zugreifen.`,
-      checkboxLabel: 'Entscheidung für diese Website merken',
-    }).then(({ response, checkboxChecked }) => {
-      const allow = response === 0;
-      if (checkboxChecked) profile.setPermission(origin, permission, allow);
-      callback(allow);
-    });
-  });
+  ses.setPermissionRequestHandler(createPermissionRequestHandler({
+    allowed: ALLOWED_PERMISSIONS,
+    asked: ASKED_PERMISSIONS,
+    savedDecision,
+    remember: (origin, permission, allow) => profile.setPermission(origin, permission, allow),
+    showMessageBox: (options) => dialog.showMessageBox(win, options),
+  }));
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) =>
     ALLOWED_PERMISSIONS.has(permission) || savedDecision(originOf(requestingOrigin), permission) === true);
 
